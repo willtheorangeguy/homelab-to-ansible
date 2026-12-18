@@ -1,0 +1,4 @@
+interface:
+  display_name: "Homelab to Ansible"
+  short_description: "Rebuild your homelab as an Ansible repository"
+  default_prompt: "Use $homelab-to-ansible to discover my homelab and generate its Ansible repository."
