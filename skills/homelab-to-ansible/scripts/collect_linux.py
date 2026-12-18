@@ -102,6 +102,10 @@ def collect_linux():
     result.update(status="ok", os_release=os_release(), probes={})
     probes = result["probes"]
     commands = {
+        "cpu": (["lscpu", "--json"], json.loads),
+        "memory": (["free", "-b"], lines),
+        "pci_devices": (["lspci", "-mm"], lines),
+        "usb_devices": (["lsusb"], lines),
         "interfaces": (["ip", "-j", "address", "show"], json.loads),
         "ipv4_routes": (["ip", "-j", "-4", "route", "show"], json.loads),
         "ipv6_routes": (["ip", "-j", "-6", "route", "show"], json.loads),
@@ -112,6 +116,8 @@ def collect_linux():
                            "--no-legend", "--no-pager", "--plain"], unit_fields),
         "systemd_unit_files": (["systemctl", "list-unit-files", "--type=service,timer",
                                 "--no-legend", "--no-pager"], unit_file_fields),
+        "systemd_timers": (["systemctl", "list-timers", "--all", "--no-legend",
+                            "--no-pager"], lines),
         "deb_packages": (["dpkg-query", "-W", "-f=${binary:Package}\\t${Version}\\t${db:Status-Abbrev}\\n"], installed_deb_packages),
         "apt_manual_packages": (["apt-mark", "showmanual"], lines),
         "rpm_packages": (["rpm", "-qa", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}.%{ARCH}\n"], lines),
@@ -208,6 +214,14 @@ def collect_ssh(destination, port):
     return result
 
 
+def write_report(path, result):
+    """Create a private report file without replacing any existing file."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as report:
+        json.dump(result, report, indent=2, ensure_ascii=True)
+        report.write("\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -215,12 +229,24 @@ def main():
     source.add_argument("--ssh", type=ssh_destination, metavar="DESTINATION",
                         help="Inspect one authorized SSH host using existing authentication")
     parser.add_argument("--port", type=port_number, help="Override the configured SSH port")
+    parser.add_argument("--output", type=Path, metavar="PATH",
+                        help="Save JSON to a new file in a private directory instead of printing it")
     args = parser.parse_args()
     if args.local and args.port is not None:
         parser.error("--port requires --ssh")
 
     result = collect_linux() if args.local else collect_ssh(args.ssh, args.port)
-    print(json.dumps(result, indent=2, ensure_ascii=True))
+    if args.output is None:
+        print(json.dumps(result, indent=2, ensure_ascii=True))
+    else:
+        try:
+            write_report(args.output, result)
+        except OSError:
+            print("Could not create a new report file; use an unused path in a private directory.",
+                  file=sys.stderr)
+            return 1
+        print("Report saved. Collection completed." if result.get("status") == "ok"
+              else "Report saved. Collection incomplete or failed.")
     return 0 if result.get("status") == "ok" else 1
 
 

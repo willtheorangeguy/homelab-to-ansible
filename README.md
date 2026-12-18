@@ -1,6 +1,6 @@
 # Homelab to Ansible
 
-An installable Agent Skill that takes an existing homelab and produces an Ansible repository for managing and rebuilding it.
+An installable Agent Skill that reverse-engineers an existing homelab into a reusable, idempotent Ansible infrastructure-as-code repository for provisioning, managing, updating, auditing, and rebuilding it.
 
 Give a coding agent a starting point, such as your Proxmox server, SSH hosts, an existing inventory, your own network range, or configuration exports. The agent discovers your infrastructure and translates the observed setup into Ansible playbooks, roles, inventory, configurations, and recovery instructions.
 
@@ -73,7 +73,18 @@ Other examples:
 
 > Refresh my existing homelab-ansible repository from the hosts it already manages. Show the detected drift and update the relevant roles.
 
-The skill uses existing SSH configuration or API authentication and conducts read-only discovery. Live deployment and data restoration are separately authorized. Use accounts with the permissions needed for the intended reads, verified SSH host keys, and a secure secret manager.
+The skill inspects the controller and creates an implementation plan and progress checklist, using existing SSH configuration or API authentication for read-only discovery. Production changes, guest creation, testing in new guests, and restore require explicit approval. Use scoped credentials, verified SSH host keys/TLS, and a secure secret manager.
+
+## Migration workflow
+
+1. **Discovery** — enumerate physical hosts, independent or clustered hypervisors, running and stopped guests, resource allocations, applications, scheduled jobs, configurations, hardware and dependencies.
+2. **Documentation** — inventory, network and storage topology, dependency graph, backup requirements, single points of failure and gaps.
+3. **Infrastructure as code** — generate idempotent roles, templates, inventory, provisioning and in-guest configuration, maintenance and verification playbooks.
+4. **Secrets and data** — use Ansible Vault or an appropriate external secrets provider; document persistent data recovery separately from configuration.
+5. **Validation** — parse YAML, validate inventory/dependencies, syntax and lint, review drift and check-mode safety, and prepare disposable per-service rebuild test plans.
+6. **Maintenance and recovery** — workflows for new services, updates, audits, migrations and redundancy where supported, CI checks and recovery even when the normal Git forge or controller is unavailable.
+
+Progress and coverage records preserve the remaining work across coding-agent sessions. Proxmox labs additionally get dynamic inventory guidance using `community.proxmox` and distinct guest provisioning and OS configuration.
 
 ## What it discovers
 
@@ -94,21 +105,30 @@ Coverage depends on the agent's access, the available evidence, and the automati
 ```text
 homelab-ansible/
 ├── README.md
+├── AGENTS.md
+├── .ansible-lint
 ├── ansible.cfg
 ├── requirements.yml
 ├── requirements.txt
-├── inventories/homelab/
+├── inventories/
+│   ├── homelab/
+│   └── validation/
 ├── site.yml
 ├── playbooks/
 ├── roles/
 └── docs/
+    ├── progress.md
+    ├── inventory.md
     ├── topology.md
+    ├── dependencies.md
     ├── coverage.md
     ├── secrets.md
-    └── recovery.md
+    ├── operations.md
+    ├── recovery.md
+    └── test-plan.md
 ```
 
-The exact structure is adapted to your lab. The result includes reusable automation for confirmed components, separate provisioning and recovery entry points where applicable, and a coverage document mapping discovered resources to code or manual recovery. Persistent application data is recovered from documented backups.
+The exact structure is adapted to your lab. The result includes separate provisioning, configuration, update, read-only audit, verification and recovery entry points and a coverage document mapping resources to code, reported validation status or manual recovery. Persistent application data is recovered from documented backups. The skill keeps the generated infrastructure repository private unless you explicitly request publication.
 
 ## Requirements
 
@@ -120,10 +140,10 @@ The exact structure is adapted to your lab. The result includes reusable automat
 The collector can also be run independently to inspect one authorized Linux system:
 
 ```sh
-python3 skills/homelab-to-ansible/scripts/collect_linux.py --ssh my-server
+python3 skills/homelab-to-ansible/scripts/collect_linux.py --ssh my-server --output /path/to/private/my-server.json
 ```
 
-The resulting JSON contains targeted metadata and per-probe status. Keep discovery evidence private, as it can disclose your lab's internal topology and other identifying information.
+Create the private directory beforehand. The resulting JSON contains targeted metadata and per-probe status. The --output option writes a new report without printing its contents. Keep discovery evidence private and sanitize it before sharing or including it in model context or Git.
 
 ## Development
 

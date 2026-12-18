@@ -1,9 +1,14 @@
 import argparse
 import importlib.util
+import io
 import json
+import os
 from pathlib import Path
+import stat
 import subprocess
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 
@@ -70,6 +75,30 @@ class CollectorTests(unittest.TestCase):
         result = collector.collect_ssh("lab-host", None)
         self.assertEqual(result["reason"], "ssh_authentication_failed")
         self.assertNotIn("secret", json.dumps(result))
+
+    def test_private_report_does_not_overwrite_existing_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            payload = {"status": "ok", "probes": {"example": {"status": "ok"}}}
+            collector.write_report(path, payload)
+            self.assertEqual(json.loads(path.read_text()), payload)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            with self.assertRaises(FileExistsError):
+                collector.write_report(path, {"status": "failed"})
+            self.assertEqual(json.loads(path.read_text()), payload)
+
+    def test_output_option_keeps_collected_data_out_of_stdout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            payload = {"status": "ok", "hostname": "private-metadata"}
+            with patch.object(collector, "collect_linux", return_value=payload):
+                with patch.object(collector.sys, "argv", ["collector", "--local", "--output", str(path)]):
+                    output = io.StringIO()
+                    with redirect_stdout(output):
+                        self.assertEqual(collector.main(), 0)
+            self.assertNotIn("private-metadata", output.getvalue())
+            self.assertEqual(json.loads(path.read_text()), payload)
 
 
 if __name__ == "__main__":
