@@ -174,22 +174,47 @@ def port_number(value):
     return port
 
 
-def collect_ssh(destination, port):
+def pct_vmid(value):
+    if not re.fullmatch(r"[0-9]{3,9}", value) or not 100 <= int(value) <= 999999999:
+        raise argparse.ArgumentTypeError("Use a numeric Proxmox guest ID between 100 and 999999999")
+    return int(value)
+
+
+def pct_command(vmid):
+    # Older PVE releases can inherit the node's environment by default.
+    # Never forward it into a guest.
+    return ["pct", "exec", str(vmid), "--keep-env", "0", "--", "python3", "-", "--local"]
+
+
+def collect_ssh(destination, port, vmid=None):
     command = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes",
                "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "PermitLocalCommand=no",
                "-o", "UpdateHostKeys=no"]
     if port is not None:
         command.extend(["-p", str(port)])
-    command.extend([destination, "python3 - --local"])
+    remote_command = "python3 - --local" if vmid is None else " ".join(pct_command(vmid))
+    command.extend([destination, remote_command])
+    return collect_streamed(command, destination, vmid, over_ssh=True)
+
+
+def collect_pct(vmid):
+    return collect_streamed(pct_command(vmid), socket.gethostname(), vmid, over_ssh=False)
+
+
+def collect_streamed(command, destination, vmid, over_ssh):
+    context = {"target": destination}
+    if vmid is not None:
+        context.update(guest_vmid=vmid, transport="proxmox_pct")
     try:
         response = subprocess.run(command, input=Path(__file__).read_bytes(),
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   timeout=240, check=False)
     except subprocess.TimeoutExpired:
-        return {"status": "timeout", "target": destination}
+        return {"status": "timeout", **context}
     except OSError:
-        return {"status": "failed", "reason": "ssh_execution_error", "target": destination}
+        reason = "ssh_execution_error" if over_ssh else "pct_execution_error"
+        return {"status": "failed", "reason": reason, **context}
 
     try:
         result = json.loads(response.stdout)
@@ -199,18 +224,27 @@ def collect_ssh(destination, port):
         error = response.stderr.lower()
         if b"host key verification failed" in error or b"remote host identification has changed" in error:
             reason = "host_key_verification_failed"
+        elif vmid is not None and b"not running" in error:
+            reason = "container_not_running"
+        elif vmid is not None and b"keep-env" in error:
+            reason = "pct_environment_isolation_unavailable"
+        elif vmid is not None and (b"permission denied" in error or b"operation not permitted" in error):
+            reason = "ssh_or_pct_access_denied"
         elif b"permission denied" in error:
             reason = "ssh_authentication_failed"
         elif b"python3" in error and (b"not found" in error or b"no such file" in error):
             reason = "remote_python_missing"
+        elif vmid is not None and b"pct" in error and (b"not found" in error or b"no such file" in error):
+            reason = "pct_unavailable"
         else:
             reason = "invalid_or_missing_collector_response"
         return {"status": "failed", "reason": reason, "exit_code": response.returncode,
-                "target": destination}
+                **context}
 
-    result["target"] = destination
+    result.update(context)
     if response.returncode and result.get("status") == "ok":
-        result.update(status="failed", reason="ssh_nonzero_exit", exit_code=response.returncode)
+        reason = "pct_nonzero_exit" if vmid is not None else "ssh_nonzero_exit"
+        result.update(status="failed", reason=reason, exit_code=response.returncode)
     return result
 
 
@@ -229,13 +263,18 @@ def main():
     source.add_argument("--ssh", type=ssh_destination, metavar="DESTINATION",
                         help="Inspect one authorized SSH host using existing authentication")
     parser.add_argument("--port", type=port_number, help="Override the configured SSH port")
+    parser.add_argument("--pct", type=pct_vmid, metavar="VMID",
+                        help="Inspect one authorized running LXC via pct exec on the local or SSH PVE node")
     parser.add_argument("--output", type=Path, metavar="PATH",
                         help="Save JSON to a new file in a private directory instead of printing it")
     args = parser.parse_args()
     if args.local and args.port is not None:
         parser.error("--port requires --ssh")
 
-    result = collect_linux() if args.local else collect_ssh(args.ssh, args.port)
+    if args.local:
+        result = collect_linux() if args.pct is None else collect_pct(args.pct)
+    else:
+        result = collect_ssh(args.ssh, args.port, args.pct)
     if args.output is None:
         print(json.dumps(result, indent=2, ensure_ascii=True))
     else:

@@ -84,7 +84,7 @@ The skill inspects the controller and creates an implementation plan and progres
 5. **Validation** — parse YAML, validate inventory/dependencies, syntax and lint, review drift and check-mode safety, and prepare disposable per-service rebuild test plans.
 6. **Maintenance and recovery** — workflows for new services, updates, audits, migrations and redundancy where supported, CI checks and recovery even when the normal Git forge or controller is unavailable.
 
-Progress and coverage records preserve the remaining work across coding-agent sessions. Proxmox labs additionally get dynamic inventory guidance using `community.proxmox` and distinct guest provisioning and OS configuration.
+Progress and coverage records preserve the remaining work across coding-agent sessions. Proxmox labs additionally get dynamic inventory guidance using `community.proxmox`, automated read-only discovery inside authorized running LXCs through `pct exec` (including guests without SSH), and distinct guest provisioning and OS configuration. When PBS is present, the skill audits actual snapshots using guest identity, VMID/type, datastore/namespace provenance, and independently records backup integrity and restore-test status.
 
 ## What it discovers
 
@@ -142,6 +142,14 @@ The collector can also be run independently to inspect one authorized Linux syst
 ```sh
 python3 skills/homelab-to-ansible/scripts/collect_linux.py --ssh my-server --output /path/to/private/my-server.json
 ```
+
+For an authorized running LXC without SSH, point it at the owning Proxmox node and guest ID:
+
+```sh
+python3 skills/homelab-to-ansible/scripts/collect_linux.py --ssh pve-node --pct 105 --output /path/to/private/ct105.json
+```
+
+The [Proxmox reference](skills/homelab-to-ansible/references/proxmox.md) also describes how to use the included PBS identity comparator with private guest and snapshot config files. On supported PVE releases it checks the persistent guest UID; older backups without a UID are treated as unverified or legacy candidates.
 
 Create the private directory beforehand. The resulting JSON contains targeted metadata and per-probe status. The --output option writes a new report without printing its contents. Keep discovery evidence private and sanitize it before sharing or including it in model context or Git.
 

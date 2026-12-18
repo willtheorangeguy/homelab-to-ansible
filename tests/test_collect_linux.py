@@ -76,6 +76,41 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(result["reason"], "ssh_authentication_failed")
         self.assertNotIn("secret", json.dumps(result))
 
+    @patch.object(collector.subprocess, "run")
+    def test_pct_remote_runs_only_explicit_guest_without_host_environment(self, run):
+        payload = {"schema_version": 1, "status": "ok", "hostname": "guest"}
+        run.return_value = subprocess.CompletedProcess([], 0, json.dumps(payload).encode(), b"")
+        response = collector.collect_ssh("pve-node", None, 105)
+        self.assertEqual(response["guest_vmid"], 105)
+        self.assertEqual(response["target"], "pve-node")
+        self.assertEqual(response["transport"], "proxmox_pct")
+        command = run.call_args.args[0]
+        self.assertEqual(command[-2:], ["pve-node", "pct exec 105 --keep-env 0 -- python3 - --local"])
+        self.assertEqual(run.call_args.kwargs["input"], COLLECTOR_PATH.read_bytes())
+
+    @patch.object(collector.subprocess, "run")
+    def test_pct_stopped_guest_is_recorded_without_starting(self, run):
+        run.return_value = subprocess.CompletedProcess([], 1, b"", b"container '105' not running!")
+        result = collector.collect_pct(105)
+        self.assertEqual(result["reason"], "container_not_running")
+        self.assertEqual(result["guest_vmid"], 105)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0], ["pct", "exec", "105", "--keep-env", "0", "--", "python3", "-", "--local"])
+
+    @patch.object(collector.subprocess, "run")
+    def test_pct_no_fallback_when_environment_isolation_is_unavailable(self, run):
+        run.return_value = subprocess.CompletedProcess([], 1, b"", b"Unknown option: keep-env")
+        result = collector.collect_pct(105)
+        self.assertEqual(result["reason"], "pct_environment_isolation_unavailable")
+        self.assertEqual(run.call_count, 1)
+
+    def test_pct_vmid_validation(self):
+        self.assertEqual(collector.pct_vmid("105"), 105)
+        for value in ("99", "-105", "105;id", "1000000000"):
+            with self.subTest(value=value):
+                with self.assertRaises(argparse.ArgumentTypeError):
+                    collector.pct_vmid(value)
+
     def test_private_report_does_not_overwrite_existing_data(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "report.json"
